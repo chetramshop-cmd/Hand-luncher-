@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hand Launcher</title>
+<style>
+  html, body { margin:0; height:100%; background:#000; overflow:hidden; font-family:sans-serif; }
+  video, canvas { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); }
+  #msg { position:absolute; top:10px; left:0; right:0; text-align:center; color:#fff; z-index:5; font-size:16px; }
+</style>
+</head>
+<body>
+<div id="msg">Loading hand tracking...</div>
+<video id="v" playsinline muted></video>
+<canvas id="c"></canvas>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const apps = [
+  { name: "YouTube", color: "#ff0000", url: "https://www.youtube.com" },
+  { name: "Maps", color: "#34a853", url: "https://maps.google.com" },
+  { name: "Chart", color: "#1a73e8", url: "https://www.tradingview.com" },
+  { name: "WhatsApp", color: "#25d366", url: "https://web.whatsapp.com" },
+  { name: "Search", color: "#fbbc04", url: "https://www.google.com" },
+  { name: "News", color: "#9334e6", url: "https://news.google.com" }
+];
+
+const video = document.getElementById("v");
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+const msg = document.getElementById("msg");
+
+const fileset = await FilesetResolver.forVisionTasks(
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+);
+const landmarker = await HandLandmarker.createFromOptions(fileset, {
+  baseOptions: {
+    modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+  },
+  runningMode: "VIDEO",
+  numHands: 2
+});
+
+const stream = await navigator.mediaDevices.getUserMedia({
+  video: { facingMode: "user", width: 640, height: 480 }
+});
+video.srcObject = stream;
+await video.play();
+canvas.width = video.videoWidth;
+canvas.height = video.videoHeight;
+msg.textContent = "Open your palm to see the apps";
+
+// A hand is open if all four fingertips are farther from the wrist than their middle joints.
+function isOpenPalm(lm) {
+  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const wrist = lm[0];
+  const pairs = [[8,6],[12,10],[16,14],[20,18]];
+  return pairs.every(([tip, pip]) => d(lm[tip], wrist) > d(lm[pip], wrist) * 1.1);
+}
+
+let menuCenter = null;
+let hoverIndex = -1;
+let hoverSince = 0;
+
+function draw() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const res = landmarker.detectForVideo(video, performance.now());
+  const hands = res.landmarks || [];
+
+  let openHand = null, pointer = null;
+  for (const lm of hands) {
+    if (isOpenPalm(lm)) openHand = lm;
+    else pointer = lm;
+  }
+
+  if (openHand) {
+    const palm = openHand[9];
+    menuCenter = { x: palm.x * W, y: palm.y * H };
+  }
+
+  if (menuCenter) {
+    const R = Math.min(W, H) * 0.32;
+    apps.forEach((a, i) => {
+      const ang = (i / apps.length) * Math.PI * 2 - Math.PI / 2;
+      const x = menuCenter.x + Math.cos(ang) * R;
+      const y = menuCenter.y + Math.sin(ang) * R;
+      ctx.beginPath();
+      ctx.arc(x, y, 38, 0, Math.PI * 2);
+      ctx.fillStyle = a.color;
+      ctx.globalAlpha = (hoverIndex === i) ? 1 : 0.8;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#fff";
+      ctx.font = "bold 14px sans-serif";
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(-1, 1);
+      ctx.textAlign = "center";
+      ctx.fillText(a.name, 0, 5);
+      ctx.restore();
+      a._x = x; a._y = y;
+    });
+
+    // Index fingertip picks an app. Hold for one second to open it.
+    if (pointer) {
+      const tip = pointer[8];
+      const px = tip.x * W, py = tip.y * H;
+      ctx.beginPath();
+      ctx.arc(px, py, 10, 0, Math.PI * 2);
+      ctx.fillStyle = "#fff";
+      ctx.fill();
+      let found = -1;
+      apps.forEach((a, i) => {
+        if (Math.hypot(px - a._x, py - a._y) < 48) found = i;
+      });
+      if (found !== hoverIndex) { hoverIndex = found; hoverSince = performance.now(); }
+      if (found >= 0 && performance.now() - hoverSince > 1000) {
+        window.open(apps[found].url, "_blank");
+        hoverIndex = -1;
+        menuCenter = null;
+      }
+    }
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
