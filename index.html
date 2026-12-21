@@ -10,8 +10,8 @@
   #msg { position:absolute; top:10px; left:0; right:0; text-align:center; color:#7dd3fc; z-index:5; font-size:15px; letter-spacing:2px; text-shadow:0 0 8px #0ea5e9; pointer-events:none; }
   #start { position:absolute; inset:0; z-index:10; display:flex; align-items:center; justify-content:center; background:#000d; }
   #start button { font-size:22px; padding:16px 36px; border-radius:6px; border:2px solid #38bdf8; background:#0c4a6e99; color:#e0f2fe; letter-spacing:4px; box-shadow:0 0 25px #0ea5e9; }
-  #bar { position:absolute; bottom:14px; left:0; right:0; z-index:6; display:none; justify-content:center; gap:10px; }
-  #bar button { font-size:14px; padding:9px 16px; border-radius:6px; border:1px solid #38bdf8; background:#0c4a6eaa; color:#e0f2fe; box-shadow:0 0 10px #0ea5e988; }
+  #bar { position:absolute; bottom:14px; left:0; right:0; z-index:6; display:none; justify-content:center; gap:8px; flex-wrap:wrap; }
+  #bar button { font-size:13px; padding:8px 12px; border-radius:6px; border:1px solid #38bdf8; background:#0c4a6eaa; color:#e0f2fe; box-shadow:0 0 10px #0ea5e988; }
 </style>
 </head>
 <body>
@@ -22,13 +22,14 @@
   <button id="flipx">Flip X</button>
   <button id="flipy">Flip Y</button>
   <button id="reset">Reset</button>
+  <button id="layout">Reset Apps</button>
 </div>
 <div id="start"><button id="go">START</button></div>
 
 <script type="module">
 import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
-const centerApp = { name: "YouTube", emoji: "\u25B6", url: "https://www.youtube.com" };
+const centerApp = { name: "YouTube", emoji: "\u25B6", url: "https://www.youtube.com", ox: 0, oy: 0 };
 const apps = [
   { name: "Browser", emoji: "\uD83E\uDDED", url: "https://www.google.com" },
   { name: "WhatsApp", emoji: "\uD83D\uDCAC", url: "https://web.whatsapp.com" },
@@ -41,6 +42,29 @@ const apps = [
 ];
 const all = [centerApp, ...apps];
 
+// Each app has an offset from the palm centre, in units of the palm size.
+function defaultLayout() {
+  centerApp.ox = 0; centerApp.oy = 0;
+  apps.forEach((a, i) => {
+    const ang = (i / apps.length) * Math.PI * 2 - Math.PI / 2;
+    a.ox = Math.cos(ang) * 2.6;
+    a.oy = Math.sin(ang) * 2.6;
+  });
+}
+function loadLayout() {
+  defaultLayout();
+  try {
+    const saved = JSON.parse(localStorage.getItem("layoutV5") || "null");
+    if (saved) all.forEach(a => { if (saved[a.name]) { a.ox = saved[a.name][0]; a.oy = saved[a.name][1]; } });
+  } catch (e) {}
+}
+function saveLayout() {
+  const o = {};
+  all.forEach(a => { o[a.name] = [a.ox, a.oy]; });
+  localStorage.setItem("layoutV5", JSON.stringify(o));
+}
+loadLayout();
+
 const BLUE = "#38bdf8", BLUE2 = "#0ea5e9", PALE = "#e0f2fe";
 
 const video = document.getElementById("v");
@@ -50,12 +74,11 @@ const msg = document.getElementById("msg");
 const startBox = document.getElementById("start");
 const bar = document.getElementById("bar");
 
-// ---- phone direction, with flip switches saved on the phone ----
+// ---- phone direction ----
 let flipX = localStorage.getItem("flipX") === "1";
 let flipY = localStorage.getItem("flipY") === "1";
 let rawYaw = 0, rawPitch = 0, yaw = 0, pitch = 0;
 let yawBase = null, pitchBase = null;
-
 function onOrient(e) {
   if (e.alpha == null) return;
   if (yawBase === null) { yawBase = e.alpha; pitchBase = e.beta; }
@@ -73,37 +96,22 @@ function updateDirection() {
   if (Math.abs(dy) > 0.25) yaw += dy * 0.25;
   if (Math.abs(dp) > 0.25) pitch += dp * 0.25;
 }
-
 const pinned = [];
 const PX_PER_DEG = 9;
 function screenPos(p) {
   const sx = flipX ? -1 : 1, sy = flipY ? -1 : 1;
-  return {
-    x: canvas.width / 2 + sx * (p.yaw - yaw) * PX_PER_DEG,
-    y: canvas.height / 2 + sy * (p.pitch - pitch) * PX_PER_DEG
-  };
+  return { x: canvas.width / 2 + sx * (p.yaw - yaw) * PX_PER_DEG,
+           y: canvas.height / 2 + sy * (p.pitch - pitch) * PX_PER_DEG };
 }
 function fromScreen(x, y) {
   const sx = flipX ? -1 : 1, sy = flipY ? -1 : 1;
-  return {
-    yaw: yaw + sx * (x - canvas.width / 2) / PX_PER_DEG,
-    pitch: pitch + sy * (y - canvas.height / 2) / PX_PER_DEG
-  };
+  return { yaw: yaw + sx * (x - canvas.width / 2) / PX_PER_DEG,
+           pitch: pitch + sy * (y - canvas.height / 2) / PX_PER_DEG };
 }
-
-document.getElementById("flipx").onclick = () => {
-  flipX = !flipX; localStorage.setItem("flipX", flipX ? "1" : "0");
-  pinned.length = 0;
-};
-document.getElementById("flipy").onclick = () => {
-  flipY = !flipY; localStorage.setItem("flipY", flipY ? "1" : "0");
-  pinned.length = 0;
-};
-document.getElementById("reset").onclick = () => {
-  yawBase = null; pitchBase = null;
-  yaw = 0; pitch = 0; rawYaw = 0; rawPitch = 0;
-  pinned.length = 0;
-};
+document.getElementById("flipx").onclick = () => { flipX = !flipX; localStorage.setItem("flipX", flipX ? "1" : "0"); pinned.length = 0; };
+document.getElementById("flipy").onclick = () => { flipY = !flipY; localStorage.setItem("flipY", flipY ? "1" : "0"); pinned.length = 0; };
+document.getElementById("reset").onclick = () => { yawBase = null; pitchBase = null; yaw = 0; pitch = 0; rawYaw = 0; rawPitch = 0; pinned.length = 0; };
+document.getElementById("layout").onclick = () => { defaultLayout(); saveLayout(); };
 
 document.getElementById("go").addEventListener("click", async () => {
   startBox.style.display = "none";
@@ -155,8 +163,13 @@ async function run() {
   };
   const isPinch = (lm) => dist(lm[4], lm[8]) < 0.06;
 
-  let smooth = null, lastVideoTime = -1, lastHands = [];
-  let holding = null, holdPos = null, wasPinch = false;
+  // steady palm: position, size, and a short memory when the hand is lost
+  let palm = null;               // { x, y, s } smoothed
+  let lastSeen = 0;
+  const HOLD_MS = 500;
+
+  let lastVideoTime = -1, lastHands = [];
+  let holding = null, holdPos = null, wasPinch = false, holdFromRing = false;
 
   function glowStroke(color, width, blur) {
     ctx.shadowColor = color; ctx.shadowBlur = blur;
@@ -172,7 +185,7 @@ async function run() {
     ctx.fill();
     glowStroke(active ? "#ffffff" : BLUE, active ? 4 : 2, active ? 22 : 10);
     ctx.beginPath();
-    ctx.arc(x, y, r - 6, 0, Math.PI * 2);
+    ctx.arc(x, y, r * 0.82, 0, Math.PI * 2);
     ctx.strokeStyle = "rgba(56,189,248,0.35)";
     ctx.lineWidth = 1;
     ctx.stroke();
@@ -180,9 +193,9 @@ async function run() {
     ctx.fillStyle = PALE;
     ctx.font = (r * 0.8) + "px sans-serif";
     ctx.fillText(a.emoji, x, y + r * 0.28);
-    ctx.font = "bold " + Math.max(10, r * 0.3) + "px sans-serif";
+    ctx.font = "bold " + Math.max(9, r * 0.3) + "px sans-serif";
     ctx.fillStyle = BLUE;
-    ctx.fillText(a.name.toUpperCase(), x, y + r + 16);
+    ctx.fillText(a.name.toUpperCase(), x, y + r + 14);
   }
 
   function brackets(x, y, w, h, len) {
@@ -201,7 +214,6 @@ async function run() {
     ctx.globalAlpha = ghost ? 0.7 : 0.94;
     ctx.fillStyle = "rgba(3,20,42,0.82)";
     ctx.fillRect(x, y, w, h);
-    // scan lines
     ctx.strokeStyle = "rgba(56,189,248,0.10)";
     ctx.lineWidth = 1;
     for (let ly = y + 4; ly < y + h; ly += 6) {
@@ -241,13 +253,14 @@ async function run() {
 
   const draw = () => {
     const W = canvas.width, H = canvas.height;
-    const t = performance.now() / 1000;
+    const now = performance.now();
+    const t = now / 1000;
     ctx.clearRect(0, 0, W, H);
     updateDirection();
 
     if (video.currentTime !== lastVideoTime) {
       lastVideoTime = video.currentTime;
-      const res = landmarker.detectForVideo(video, performance.now());
+      const res = landmarker.detectForVideo(video, now);
       lastHands = res.landmarks || [];
     }
 
@@ -258,13 +271,23 @@ async function run() {
       if (isOpenPalm(lm)) openHand = lm; else other = lm;
     }
 
+    // palm centre and size (wrist to middle finger base) with smoothing and dead zone
     if (openHand) {
-      const p = openHand[9];
-      const target = { x: p.x * W, y: p.y * H };
-      if (!smooth) smooth = { ...target };
-      smooth.x += (target.x - smooth.x) * 0.6;
-      smooth.y += (target.y - smooth.y) * 0.6;
+      const c = openHand[9];
+      const size = dist(openHand[0], openHand[9]) * Math.min(W, H);  // pixels
+      const tx = c.x * W, ty = c.y * H;
+      if (!palm) palm = { x: tx, y: ty, s: size };
+      else {
+        const dxy = Math.hypot(tx - palm.x, ty - palm.y);
+        if (dxy > 3) {
+          palm.x += (tx - palm.x) * 0.35;
+          palm.y += (ty - palm.y) * 0.35;
+        }
+        if (Math.abs(size - palm.s) > 2) palm.s += (size - palm.s) * 0.2;
+      }
+      lastSeen = now;
     }
+    const palmVisible = palm && (now - lastSeen < HOLD_MS);
 
     const pinching = other ? isPinch(other) : false;
     let px = null, py = null;
@@ -280,11 +303,16 @@ async function run() {
       ctx.shadowBlur = 0;
     }
 
-    if (smooth && !holding) {
-      const R = Math.min(W, H) * 0.34;
-      // spinning dashed rings
+    let ringScale = 1;
+    if (palmVisible) {
+      // unit = one palm size, limited so the ring never covers the screen
+      const maxUnit = Math.min(W, H) * 0.5 / 3.2;
+      const unit = Math.max(14, Math.min(palm.s, maxUnit));
+      ringScale = unit;
+      const R = unit * 2.6;
+
       ctx.save();
-      ctx.translate(smooth.x, smooth.y);
+      ctx.translate(palm.x, palm.y);
       ctx.rotate(t * 0.6);
       ctx.setLineDash([14, 10]);
       ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2);
@@ -296,28 +324,42 @@ async function run() {
       ctx.setLineDash([]);
       ctx.restore();
 
-      centerApp._x = smooth.x; centerApp._y = smooth.y; centerApp._r = 46;
-      apps.forEach((a, i) => {
-        const ang = (i / apps.length) * Math.PI * 2 - Math.PI / 2;
-        a._x = smooth.x + Math.cos(ang) * R;
-        a._y = smooth.y + Math.sin(ang) * R;
-        a._r = 32;
+      all.forEach(a => {
+        if (a === holding) return;
+        a._x = palm.x + a.ox * unit;
+        a._y = palm.y + a.oy * unit;
+        a._r = (a === centerApp ? 1.45 : 1.0) * unit * 0.95;
+        a._r = Math.max(16, a._r);
       });
+
       let near = null;
-      if (px !== null) all.forEach(a => { if (Math.hypot(px - a._x, py - a._y) < a._r + 16) near = a; });
-      all.forEach(a => drawIcon(a, a._x, a._y, a._r, a === near));
-      if (pinching && !wasPinch && near) { holding = near; holdPos = { x: px, y: py }; }
+      if (px !== null && !holding) all.forEach(a => { if (Math.hypot(px - a._x, py - a._y) < a._r + 12) near = a; });
+      all.forEach(a => { if (a !== holding) drawIcon(a, a._x, a._y, a._r, a === near); });
+
+      if (pinching && !wasPinch && near) {
+        holding = near;
+        holdPos = { x: px, y: py };
+      }
     }
 
     if (holding) {
       if (pinching && px !== null) {
         holdPos = { x: px, y: py };
-        drawScreen({ app: holding }, holdPos, true);
+        const farOut = palm ? Math.hypot(px - palm.x, py - palm.y) > Math.min(W, H) * 0.5 : false;
+        if (farOut) drawScreen({ app: holding }, holdPos, true);
+        else drawIcon(holding, px, py, Math.max(16, ringScale * 0.95), true);
       } else {
-        const d = fromScreen(holdPos.x, holdPos.y);
-        pinned.push({ app: holding, yaw: d.yaw, pitch: d.pitch });
+        const farOut = palm ? Math.hypot(holdPos.x - palm.x, holdPos.y - palm.y) > Math.min(W, H) * 0.5 : false;
+        if (farOut) {
+          const d = fromScreen(holdPos.x, holdPos.y);
+          pinned.push({ app: holding, yaw: d.yaw, pitch: d.pitch });
+        } else if (palm) {
+          const unit = Math.max(14, Math.min(palm.s, Math.min(W, H) * 0.5 / 3.2));
+          holding.ox = (holdPos.x - palm.x) / unit;
+          holding.oy = (holdPos.y - palm.y) / unit;
+          saveLayout();
+        }
         holding = null;
-        smooth = null;
       }
     }
     wasPinch = pinching;
